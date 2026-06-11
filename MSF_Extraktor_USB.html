@@ -797,30 +797,67 @@ function pdfSehen(sidx,pidx){
 // ══════════════════════════════════════════════════════════════
 async function teilen(){
   var liste=sammeln();
-  if(liste.length===0)return;
+  if(liste.length===0){
+    spSt('fehler','Bitte zuerst Titel auswählen.',0,'','');
+    return;
+  }
 
-  // Prüfe ob Web Share mit Dateien möglich ist
-  var files=liste.map(function(d){return new File([d.b],d.n,{type:d.m});});
-  if(!navigator.share||!navigator.canShare||!navigator.canShare({files:files})){
+  if(!navigator.share){
+    // Web Share API nicht vorhanden (z.B. Desktop Firefox)
     document.getElementById('teilenHinweis').style.display='block';
     return;
   }
 
-  var btn=document.getElementById('btnTeilen');
-  btn.disabled=true;
-  spSt('info','Bereite '+files.length+' Datei(en) vor…',0,'','');
+  // File-Objekte aus den Bytes erstellen
+  var files=liste.map(function(d){return new File([d.b],d.n,{type:d.m});});
 
   try{
-    await navigator.share({files:files, title:ERGEBNIS.setlistName});
+    // !! navigator.share() SOFORT aufrufen – kein DOM-Update davor !!
+    // DOM-Manipulation vor share() kann das User-Gesture-Token in
+    // manchen Android Chrome-Versionen verbrauchen → NotAllowedError
+    await navigator.share({
+      files:  files,
+      title:  ERGEBNIS.setlistName
+    });
+    // Erst NACH share() Status aktualisieren
     document.getElementById('spStatus').style.display='none';
+
   }catch(err){
-    if(err.name!=='AbortError'){
-      spSt('fehler','Teilen fehlgeschlagen. Bitte ZIP-Download nutzen.',0,'','');
-    }else{
+    if(err.name==='AbortError'){
+      // Nutzer hat den Dialog abgebrochen – kein Fehler
       document.getElementById('spStatus').style.display='none';
+    }else if(err.name==='NotAllowedError'){
+      // Sicherheitsbeschränkung (sollte auf HTTPS nicht passieren)
+      spSt('fehler','Keine Berechtigung ('+err.name+'). Bitte Seite neu laden.',0,'','');
+    }else if(err.name==='TypeError'||err.name==='DataError'){
+      // Dateityp oder Datenmenge nicht vom Browser unterstützt
+      // Fallback: ZIP-Datei teilen (ein einzelner Anhang ist zuverlässiger)
+      _teilenAlsZip(files.length);
+    }else{
+      // Unbekannter Fehler – zeige Typ zur Diagnose
+      spSt('fehler','Fehler: '+err.name+' – '+err.message,0,'','');
     }
-  }finally{
-    btn.disabled=false;
+  }
+}
+
+// Fallback: ZIP als einzelne Datei teilen (zuverlässiger als mehrere Dateien)
+async function _teilenAlsZip(anzahl){
+  try{
+    var liste=sammeln();
+    var zipBytes=creerZip(ERGEBNIS.setlistName,liste.map(function(d){return{name:d.n,bytes:d.b};}));
+    var zipFile=new File([zipBytes],ERGEBNIS.setlistName+'.zip',{type:'application/zip'});
+    if(navigator.canShare&&navigator.canShare({files:[zipFile]})){
+      await navigator.share({files:[zipFile],title:ERGEBNIS.setlistName});
+      document.getElementById('spStatus').style.display='none';
+    }else{
+      // Auch ZIP-Share nicht möglich → direkter ZIP-Download
+      blobDL(zipBytes,'application/zip',ERGEBNIS.setlistName+'.zip');
+    }
+  }catch(e){
+    if(e.name!=='AbortError'){
+      // Letzter Ausweg: ZIP herunterladen
+      alsZip();
+    }
   }
 }
 
