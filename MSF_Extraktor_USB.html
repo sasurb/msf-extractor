@@ -248,7 +248,7 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Sortable/1.15.0/Sortable.min.js"></script>
 <script>
 // Versionsnummer – hier ändern bei jedem Update
-var VERSION = '2.2';
+var VERSION = '2.3';
 // Plattform-Erkennung (einmalig beim Start)
 var MOBILE = /Android|iPhone|iPad|iPod|IEMobile/i.test(navigator.userAgent) ||
              (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1); // iPad
@@ -799,71 +799,38 @@ function pdfSehen(sidx,pidx){
 // ══════════════════════════════════════════════════════════════
 //  TEILEN  (Web Share API – Android nativer Dialog)
 // ══════════════════════════════════════════════════════════════
-async function teilen(){
-  var liste=sammeln();
-  if(liste.length===0){
+function teilen(){   // ← KEIN async! navigator.share() muss SYNCHRON aufgerufen
+  var liste=sammeln();  // werden, sonst verliert async/await das User-Gesture-
+  if(liste.length===0){ // Token in manchen Android Chrome-Versionen → NotAllowedError
     spSt('fehler','Bitte zuerst Titel auswählen.',0,'','');
     return;
   }
-
   if(!navigator.share){
-    // Web Share API nicht vorhanden (z.B. Desktop Firefox)
     document.getElementById('teilenHinweis').style.display='block';
     return;
   }
 
-  // File-Objekte aus den Bytes erstellen
   var files=liste.map(function(d){return new File([d.b],d.n,{type:d.m});});
 
-  try{
-    // !! navigator.share() SOFORT aufrufen – kein DOM-Update davor !!
-    // DOM-Manipulation vor share() kann das User-Gesture-Token in
-    // manchen Android Chrome-Versionen verbrauchen → NotAllowedError
-    await navigator.share({
-      files:  files,
-      title:  ERGEBNIS.setlistName
+  // navigator.share() direkt (synchron) aufrufen – Promise mit .then/.catch behandeln
+  navigator.share({files:files, title:ERGEBNIS.setlistName})
+    .then(function(){
+      document.getElementById('spStatus').style.display='none';
+    })
+    .catch(function(err){
+      if(err.name==='AbortError'){
+        // Nutzer hat den Dialog geschlossen – kein Fehler
+        document.getElementById('spStatus').style.display='none';
+      }else{
+        // Teilen fehlgeschlagen → ZIP herunterladen als Fallback
+        spSt('fehler','Teilen nicht möglich ('+err.name+'). ZIP wird erstellt…',0,'','');
+        setTimeout(alsZip,400);
+      }
     });
-    // Erst NACH share() Status aktualisieren
-    document.getElementById('spStatus').style.display='none';
-
-  }catch(err){
-    if(err.name==='AbortError'){
-      // Nutzer hat den Dialog abgebrochen – kein Fehler
-      document.getElementById('spStatus').style.display='none';
-    }else if(err.name==='NotAllowedError'){
-      // Sicherheitsbeschränkung (sollte auf HTTPS nicht passieren)
-      spSt('fehler','Keine Berechtigung ('+err.name+'). Bitte Seite neu laden.',0,'','');
-    }else if(err.name==='TypeError'||err.name==='DataError'){
-      // Dateityp oder Datenmenge nicht vom Browser unterstützt
-      // Fallback: ZIP-Datei teilen (ein einzelner Anhang ist zuverlässiger)
-      _teilenAlsZip(files.length);
-    }else{
-      // Unbekannter Fehler – zeige Typ zur Diagnose
-      spSt('fehler','Fehler: '+err.name+' – '+err.message,0,'','');
-    }
-  }
 }
 
-// Fallback: ZIP als einzelne Datei teilen (zuverlässiger als mehrere Dateien)
-async function _teilenAlsZip(anzahl){
-  try{
-    var liste=sammeln();
-    var zipBytes=creerZip(ERGEBNIS.setlistName,liste.map(function(d){return{name:d.n,bytes:d.b};}));
-    var zipFile=new File([zipBytes],ERGEBNIS.setlistName+'.zip',{type:'application/zip'});
-    if(navigator.canShare&&navigator.canShare({files:[zipFile]})){
-      await navigator.share({files:[zipFile],title:ERGEBNIS.setlistName});
-      document.getElementById('spStatus').style.display='none';
-    }else{
-      // Auch ZIP-Share nicht möglich → direkter ZIP-Download
-      blobDL(zipBytes,'application/zip',ERGEBNIS.setlistName+'.zip');
-    }
-  }catch(e){
-    if(e.name!=='AbortError'){
-      // Letzter Ausweg: ZIP herunterladen
-      alsZip();
-    }
-  }
-}
+// Hilfsfunktion _teilenAlsZip entfällt: aus einer Promise-catch heraus
+// kann navigator.share() wegen fehlendem User-Gesture nicht aufgerufen werden
 
 // ══════════════════════════════════════════════════════════════
 //  ZIP  (reines JavaScript, kein CDN – funktioniert offline)
