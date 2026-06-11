@@ -1,0 +1,14 @@
+{
+  "name": "MSF Extraktor – Swinging Chordettes",
+  "short_name": "MSF Extraktor",
+  "description": "MobileSheets Setlisten-Dateien öffnen und Playbacks extrahieren",
+  "start_url": "./MSF_Extraktor_USB.html",
+  "display": "standalone",
+  "background_color": "#f5f7fb",
+  "theme_color": "#1d6fb8",
+  "lang": "de",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}
