@@ -248,7 +248,7 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Sortable/1.15.0/Sortable.min.js"></script>
 <script>
 // Versionsnummer – hier ändern bei jedem Update
-var VERSION = '2.3';
+var VERSION = '2.4';
 // Plattform-Erkennung (einmalig beim Start)
 var MOBILE = /Android|iPhone|iPad|iPod|IEMobile/i.test(navigator.userAgent) ||
              (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1); // iPad
@@ -440,7 +440,7 @@ function lenStr(b,pos){if(pos+2>b.length)return null;var l=(b[pos]<<8)|b[pos+1];
 function mT(typ){
   return{
     mp3:'audio/mpeg',  aac:'audio/aac',
-    m4a:'audio/mp4',   mp4:'video/mp4',   m4v:'video/mp4',
+    m4a:'audio/x-m4a',   mp4:'video/mp4',   m4v:'video/mp4',
     wav:'audio/wav',   ogg:'audio/ogg',   flac:'audio/flac',
     aiff:'audio/aiff', wma:'audio/x-ms-wma', caf:'audio/x-caf',
     pdf:'application/pdf'
@@ -799,36 +799,37 @@ function pdfSehen(sidx,pidx){
 // ══════════════════════════════════════════════════════════════
 //  TEILEN  (Web Share API – Android nativer Dialog)
 // ══════════════════════════════════════════════════════════════
-function teilen(){   // ← KEIN async! navigator.share() muss SYNCHRON aufgerufen
-  var liste=sammeln();  // werden, sonst verliert async/await das User-Gesture-
-  if(liste.length===0){ // Token in manchen Android Chrome-Versionen → NotAllowedError
-    spSt('fehler','Bitte zuerst Titel auswählen.',0,'','');
-    return;
-  }
-  if(!navigator.share){
-    document.getElementById('teilenHinweis').style.display='block';
+function teilen(){
+  var liste=sammeln();
+  if(liste.length===0){ spSt('fehler','Bitte zuerst Titel auswählen.',0,'',''); return; }
+  if(!navigator.share){ document.getElementById('teilenHinweis').style.display='block'; return; }
+
+  // Sauberer Umweg über ein Blob, um die File-Erstellung für Android robuster zu machen
+  var files=liste.map(function(d){
+    return new File([new Blob([d.b], {type: d.m})], d.n, {type: d.m});
+  });
+
+  // NEU: Wir fragen den Browser vorher, ob er diese Datei/MIME-Kombi zulässt
+  if (navigator.canShare && !navigator.canShare({ files: files })) {
+    spSt('fehler','Teilen blockiert: Android verbietet diesen Dateityp.',0,'','');
+    setTimeout(alsZip, 1500);
     return;
   }
 
-  var files=liste.map(function(d){return new File([d.b],d.n,{type:d.m});});
-
-  // navigator.share() direkt (synchron) aufrufen – Promise mit .then/.catch behandeln
   navigator.share({files:files, title:ERGEBNIS.setlistName})
     .then(function(){
       document.getElementById('spStatus').style.display='none';
     })
     .catch(function(err){
       if(err.name==='AbortError'){
-        // Nutzer hat den Dialog geschlossen – kein Fehler
         document.getElementById('spStatus').style.display='none';
       }else{
-        // Teilen fehlgeschlagen → ZIP herunterladen als Fallback
-        spSt('fehler','Teilen nicht möglich ('+err.name+'). ZIP wird erstellt…',0,'','');
-        setTimeout(alsZip,400);
+        // Gibt uns jetzt den detaillierten Fehlergrund + Namen direkt aus
+        spSt('fehler','Teilen Fehler: '+err.name+' - '+err.message,0,'','');
+        setTimeout(alsZip, 2500);
       }
     });
 }
-
 // Hilfsfunktion _teilenAlsZip entfällt: aus einer Promise-catch heraus
 // kann navigator.share() wegen fehlendem User-Gesture nicht aufgerufen werden
 
