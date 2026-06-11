@@ -164,7 +164,7 @@
 <div class="container">
 
   <div class="header">
-    <h1>🎵 MSF Extraktor</h1>
+    <h1>🎵 MSF Extraktor <span id="versionBadge" style="font-size:.6em;font-weight:400;background:#e8f0fb;color:var(--blau);padding:2px 9px;border-radius:99px;vertical-align:middle;letter-spacing:.02em"></span></h1>
     <p>MobileSheets-Setlisten öffnen · Playbacks auswählen · Reihenfolge anpassen · Speichern</p>
   </div>
 
@@ -247,6 +247,8 @@
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Sortable/1.15.0/Sortable.min.js"></script>
 <script>
+// Versionsnummer – hier ändern bei jedem Update
+var VERSION = '2.2';
 // Plattform-Erkennung (einmalig beim Start)
 var MOBILE = /Android|iPhone|iPad|iPod|IEMobile/i.test(navigator.userAgent) ||
              (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1); // iPad
@@ -262,6 +264,8 @@ var VIEW = localStorage.getItem('msf-view') || 'voll';
   document.body.classList.toggle('kompakt', VIEW==='kompakt');
   document.getElementById('vbtnVoll').classList.toggle('aktiv',    VIEW==='voll');
   document.getElementById('vbtnKompakt').classList.toggle('aktiv', VIEW==='kompakt');
+  // Versionsnummer im Header anzeigen
+  document.getElementById('versionBadge').textContent = 'v' + VERSION;
 })();
 
 function setView(v){
