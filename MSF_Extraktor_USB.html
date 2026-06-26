@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+    <!DOCTYPE html>
 <html lang="de">
 <head>
 <meta charset="UTF-8">
@@ -62,6 +62,10 @@
   .song-nr{font-size:.74rem;font-weight:700;color:var(--text2);min-width:20px;padding-top:3px;text-align:right;flex-shrink:0;}
   .song-titelbereich{flex:1;min-width:0;}
   .kein-audio-badge{font-size:.7rem;background:#f0f0f0;color:#aaa;padding:1px 7px;border-radius:99px;margin-left:4px;vertical-align:middle;}
+  .platzhalter-label{display:inline-flex;align-items:center;gap:4px;font-size:.76rem;color:var(--text2);margin-left:8px;cursor:pointer;vertical-align:middle;}
+  .platzhalter-label input{width:14px;height:14px;cursor:pointer;accent-color:var(--blau);flex-shrink:0;}
+  .text-toggle{display:inline-flex;align-items:center;gap:6px;font-size:.8rem;color:var(--text2);cursor:pointer;padding:4px 2px;white-space:nowrap;}
+  .text-toggle input{width:16px;height:16px;cursor:pointer;accent-color:var(--blau);flex-shrink:0;}
 
   /* ── Titel Anzeige & Edit ── */
   .ta{display:flex;align-items:center;gap:6px;flex-wrap:wrap;line-height:1.5;}
@@ -201,6 +205,10 @@
           <button class="btn btn-grau" style="padding:6px 11px;font-size:.8rem" onclick="alleAus()">
             <span class="bi">☐</span><span class="bt"> Alle abwählen</span>
           </button>
+          <label class="text-toggle" title="Noten/Songtexte (PDF) zusätzlich mit exportieren. Standardmäßig deaktiviert.">
+            <input type="checkbox" id="textExport">
+            <span>📄 Texte mit exportieren</span>
+          </label>
           <span class="sel-zaehler" id="selZ"></span>
         </div>
 
@@ -248,7 +256,7 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Sortable/1.15.0/Sortable.min.js"></script>
 <script>
 // Versionsnummer – hier ändern bei jedem Update
-var VERSION = '2.4';
+var VERSION = '3.0';
 // Plattform-Erkennung (einmalig beim Start)
 var MOBILE = /Android|iPhone|iPad|iPod|IEMobile/i.test(navigator.userAgent) ||
              (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1); // iPad
@@ -340,7 +348,35 @@ function msfParsen(buf,dateiName){
   return{setlistName:base,songs:songs};
 }
 
-function suchMarker(b){var m=[];for(var i=0;i<b.length-6;i++){if(b[i]===0xFF&&b[i+1]===0xFF&&b[i+2]===0x01&&b[i+3]===0x20){m.push(i);i+=3;}}return m;}
+// Sucht das Byte-Muster FF FF 01 20, das den Beginn einer Song-Section markiert.
+// WICHTIG: Bei großen MSF-Dateien (>50 MB) kommt diese 4-Byte-Sequenz rein
+// zufällig auch INNERHALB von Audio-Binärdaten vor (z.B. lange FF-Ketten in MP3-
+// Daten). Ein ungeprüfter Marker führt dazu, dass mitten im Song eine neue
+// (Phantom-)Section beginnt und der Rest des echten Songs verloren geht.
+// Fix: Nach jedem Treffer muss direkt ein gültiger Titel-String folgen,
+// sonst ist es ein Zufallstreffer und wird ignoriert (kein Sprung über die Bytes).
+function suchMarker(b){
+  var m=[];
+  for(var i=0;i<b.length-6;i++){
+    if(b[i]===0xFF&&b[i+1]===0xFF&&b[i+2]===0x01&&b[i+3]===0x20){
+      if(istGueltigerMarker(b,i)){ m.push(i); i+=3; }
+      // sonst: Zufallstreffer in Binärdaten – normal weiterscannen, nichts überspringen
+    }
+  }
+  return m;
+}
+
+// Ein Marker ist nur gültig, wenn direkt danach ein plausibler Titel-String steht:
+// gültige Länge, druckbare Zeichen, mindestens ein Buchstabe/Ziffer (filtert
+// Zufallstreffer aus Binärmüll, die zwar UTF-8-dekodierbar sind, aber aus
+// Symbolen/Steuerzeichen bestehen).
+function istGueltigerMarker(b,pos){
+  var tr=lenStr(b,pos+4);
+  if(!tr) return false;
+  var t=tr.t;
+  if(t.length<2||t.length>80) return false;
+  return /[A-Za-zÄÖÜäöüß0-9]/.test(t);
+}
 
 function sectionMeta(b,s0,s1){
   var tr=lenStr(b,s0+4),titel=(tr&&tr.t)?tr.t:'Unbekannt',interpret=null;
@@ -386,8 +422,23 @@ function vollscanAudio(b,s0,s1){
         }
 
         if(typ){
-          var fn='';
-          try{var raw=b.slice(i+2,i+2+len);fn=new TextDecoder('utf-8').decode(raw);var sl=fn.lastIndexOf('/');fn=(sl>=0?fn.substring(sl+1):fn).replace(/\.[^.]+$/,'');}catch(x){}
+          var fnFull='';
+          try{fnFull=new TextDecoder('utf-8').decode(b.slice(i+2,i+2+len));}catch(x){}
+          var hatPfad=fnFull.indexOf('/')>=0;
+
+          if(!hatPfad){
+            // Kurze Datei-Referenz ohne Gerätepfad (z.B. bloßer Dateiname als
+            // Label, kommt oft 2-3x vor der eigentlichen Einbettung vor).
+            // Solchen Strings folgen NIE echte Audiodaten, sondern weitere
+            // MSF-Metadaten-Bytes. Eine MPEG-Sync-Suche direkt danach erzeugt
+            // gelegentlich Phantom-Treffer (z.B. durch zufällige 0xFF/0xFE-
+            // Bytes in den Metadaten) mit nahezu 0 Byte "Audiogröße".
+            // Fix: Nur vollständige Pfade (mit "/") lösen die Suche aus.
+            i++; continue;
+          }
+
+          var sl=fnFull.lastIndexOf('/');
+          var fn=(sl>=0?fnFull.substring(sl+1):fnFull).replace(/\.[^.]+$/,'');
           var as=-1;
           var W=Math.min(ep+3,s1-1);   // kleines Fenster: verhindert FF-FF-Fehlalarme
 
@@ -440,7 +491,7 @@ function lenStr(b,pos){if(pos+2>b.length)return null;var l=(b[pos]<<8)|b[pos+1];
 function mT(typ){
   return{
     mp3:'audio/mpeg',  aac:'audio/aac',
-    m4a:'audio/x-m4a',   mp4:'video/mp4',   m4v:'video/mp4',
+    m4a:'audio/mp4',   mp4:'video/mp4',   m4v:'video/mp4',
     wav:'audio/wav',   ogg:'audio/ogg',   flac:'audio/flac',
     aiff:'audio/aiff', wma:'audio/x-ms-wma', caf:'audio/x-caf',
     pdf:'application/pdf'
@@ -492,6 +543,17 @@ function zeigen(r){
       ta.appendChild(ub);
     }else{
       var badge=document.createElement('span');badge.className='kein-audio-badge';badge.textContent='kein Audio';ta.appendChild(badge);
+      // "Pause"/"Zugabe"-artige Einträge ohne Playback: optional einen Nummern-Slot
+      // reservieren, damit die Ausgabe-Nummerierung mit der Bühnen-Setlist-Position
+      // synchron bleibt (es wird dabei keine Datei erzeugt).
+      var phLabel=document.createElement('label');
+      phLabel.className='platzhalter-label';
+      phLabel.title='Zählt als Nummer im Export, ohne eine Datei zu erzeugen – nützlich für „Pause" oder „Zugabe"';
+      var phCb=document.createElement('input');
+      phCb.type='checkbox';phCb.className='platzhalter-cb';phCb.setAttribute('data-song',sidx);
+      phLabel.appendChild(phCb);
+      phLabel.appendChild(document.createTextNode('Nummer reservieren'));
+      ta.appendChild(phLabel);
     }
     tb.appendChild(ta);
 
@@ -722,19 +784,54 @@ function alleAn(){document.querySelectorAll('.audio-cb').forEach(function(c){c.c
 function alleAus(){document.querySelectorAll('.audio-cb').forEach(function(c){c.checked=false;});zaehlen();}
 
 function sammeln(){
-  var result=[],num=1;
+  var result=[], num=1;
+  var textExportCb=document.getElementById('textExport');
+  var textExport=textExportCb&&textExportCb.checked;
+
   ERGEBNIS.songs.forEach(function(song,sidx){
-    if(!song.hatAudio)return;
-    var ac=document.getElementById('ac'+sidx);if(!ac)return;
+
+    if(!song.hatAudio){
+      // Platzhalter ohne Audio (z.B. "Pause", "Zugabe"): wenn die Checkbox
+      // aktiviert ist, wird nur ein Nummern-Slot verbraucht (keine Datei),
+      // damit die Nummerierung mit der Bühnen-Setlist-Position übereinstimmt.
+      var pcb=document.querySelector('.platzhalter-cb[data-song="'+sidx+'"]');
+      if(pcb&&pcb.checked) num++;
+      return;
+    }
+
+    var ac=document.getElementById('ac'+sidx); if(!ac) return;
     var gew=[];
-    ac.querySelectorAll('.audio-wrap').forEach(function(w){var c=w.querySelector('.audio-cb');if(c&&c.checked)gew.push(w._audio);});
-    if(gew.length===0)return;
-    var titel=song.anzeigeTitel||song.titel,interp=song.anzeigeInterpret||(song.interpret||'');
-    gew.forEach(function(audio){
-      var ns=(num<10?'0':'')+num;num++;
-      result.push({n:ns+' - '+cn(titel)+(interp?' - '+cn(interp):'')+'.'+audio.typ,m:mT(audio.typ),b:audio.bytes});
+    ac.querySelectorAll('.audio-wrap').forEach(function(w){
+      var c=w.querySelector('.audio-cb'); if(c&&c.checked) gew.push(w._audio);
     });
-    song.pdfs.forEach(function(p){result.push({n:cn(titel)+(interp?' - '+cn(interp):'')+' (Noten).pdf',m:'application/pdf',b:p.bytes});});
+    if(gew.length===0) return;
+
+    var titel=song.anzeigeTitel||song.titel, interp=song.anzeigeInterpret||(song.interpret||'');
+    var basisName=cn(titel)+(interp?' - '+cn(interp):'');
+
+    if(titel==='Unbekannt'){
+      // Titel konnte nicht ausgelesen werden: Datei wird weiterhin exportiert,
+      // verbraucht aber KEINEN Nummern-Slot und erhält kein Nummer-Präfix.
+      gew.forEach(function(audio,gi){
+        var suffix=gew.length>1?' ('+(gi+1)+')':'';
+        result.push({n:basisName+suffix+'.'+audio.typ, m:mT(audio.typ), b:audio.bytes});
+      });
+    }else{
+      var ns=(num<10?'0':'')+num; num++;
+      gew.forEach(function(audio,gi){
+        // Mehrere ausgewählte Playbacks am selben Titel → Unter-Nummerierung
+        // 10.1, 10.2 statt separater Top-Level-Nummern. Sortiert lexikalisch
+        // korrekt zwischen "09" und "11", solange <10 Playbacks pro Titel.
+        var prefix=gew.length>1?(ns+'.'+(gi+1)):ns;
+        result.push({n:prefix+' - '+basisName+'.'+audio.typ, m:mT(audio.typ), b:audio.bytes});
+      });
+    }
+
+    if(textExport){
+      song.pdfs.forEach(function(p){
+        result.push({n:basisName+' (Noten).pdf', m:'application/pdf', b:p.bytes});
+      });
+    }
   });
   return result;
 }
@@ -799,37 +896,36 @@ function pdfSehen(sidx,pidx){
 // ══════════════════════════════════════════════════════════════
 //  TEILEN  (Web Share API – Android nativer Dialog)
 // ══════════════════════════════════════════════════════════════
-function teilen(){
-  var liste=sammeln();
-  if(liste.length===0){ spSt('fehler','Bitte zuerst Titel auswählen.',0,'',''); return; }
-  if(!navigator.share){ document.getElementById('teilenHinweis').style.display='block'; return; }
-
-  // Sauberer Umweg über ein Blob, um die File-Erstellung für Android robuster zu machen
-  var files=liste.map(function(d){
-    return new File([new Blob([d.b], {type: d.m})], d.n, {type: d.m});
-  });
-
-  // NEU: Wir fragen den Browser vorher, ob er diese Datei/MIME-Kombi zulässt
-  if (navigator.canShare && !navigator.canShare({ files: files })) {
-    spSt('fehler','Teilen blockiert: Android verbietet diesen Dateityp.',0,'','');
-    setTimeout(alsZip, 1500);
+function teilen(){   // ← KEIN async! navigator.share() muss SYNCHRON aufgerufen
+  var liste=sammeln();  // werden, sonst verliert async/await das User-Gesture-
+  if(liste.length===0){ // Token in manchen Android Chrome-Versionen → NotAllowedError
+    spSt('fehler','Bitte zuerst Titel auswählen.',0,'','');
+    return;
+  }
+  if(!navigator.share){
+    document.getElementById('teilenHinweis').style.display='block';
     return;
   }
 
+  var files=liste.map(function(d){return new File([d.b],d.n,{type:d.m});});
+
+  // navigator.share() direkt (synchron) aufrufen – Promise mit .then/.catch behandeln
   navigator.share({files:files, title:ERGEBNIS.setlistName})
     .then(function(){
       document.getElementById('spStatus').style.display='none';
     })
     .catch(function(err){
       if(err.name==='AbortError'){
+        // Nutzer hat den Dialog geschlossen – kein Fehler
         document.getElementById('spStatus').style.display='none';
       }else{
-        // Gibt uns jetzt den detaillierten Fehlergrund + Namen direkt aus
-        spSt('fehler','Teilen Fehler: '+err.name+' - '+err.message,0,'','');
-        setTimeout(alsZip, 2500);
+        // Teilen fehlgeschlagen → ZIP herunterladen als Fallback
+        spSt('fehler','Teilen nicht möglich ('+err.name+'). ZIP wird erstellt…',0,'','');
+        setTimeout(alsZip,400);
       }
     });
 }
+
 // Hilfsfunktion _teilenAlsZip entfällt: aus einer Promise-catch heraus
 // kann navigator.share() wegen fehlendem User-Gesture nicht aufgerufen werden
 
